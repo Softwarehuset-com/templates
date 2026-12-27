@@ -67,8 +67,9 @@ jobs:
           # The Forgejo runner already executes inside a container and mounts
           # /workspace from the host into the same path; binding $PWD here
           # therefore resolves to the *host* path that the docker daemon needs.
-          # --network host  → tests can reach backend-url / frontend-url without
-          #                   an extra docker network hop or DNS setup.
+          # Never --network host: Chromium aborts requests (ERR_NETWORK_CHANGED)
+          #                   when other builds on the Docker host add or
+          #                   remove containers or networks.
           # --ipc host      → Playwright recommendation: Chromium uses shared
           #                   memory for IPC and the default 64 MB /dev/shm
           #                   inside a container makes it crash with
@@ -78,7 +79,6 @@ jobs:
           while [ "$attempt" -le "$max" ]; do
             echo "::group::E2E attempt $attempt/$max — image=$IMAGE"
             if docker run --rm \
-                  --network host \
                   --ipc host \
                   -v "$PWD:/work" -w /work \
                   -e E2E_BACKEND_URL \
