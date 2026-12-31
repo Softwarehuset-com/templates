@@ -17,6 +17,7 @@ Reusable CI/CD workflows for Forgejo. Other repos call these via `uses:` — no 
 | `secret-scan.yml` | Scan repository contents for committed secrets via gitleaks |
 | `schema-drift-graphql.yml` | Re-export GraphQL schema from a .NET backend, regenerate the typed frontend client, fail on drift |
 | `deploy-kustomize.yml` | Deploy via kubectl + kustomize |
+| `wait-for-status.yml` | Wait for another workflow's jobs on the same commit; stops if a newer push replaced it |
 | `deploy-helm.yml` | Deploy via Helm upgrade --install |
 
 ## Usage

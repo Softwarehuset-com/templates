@@ -1,0 +1,61 @@
+name: wait-for-status
+
+# Lets one workflow continue from another's result: Forgejo has no workflow_run event.
+on:
+  workflow_call:
+    inputs:
+      contexts:
+        description: "Commit statuses that must all succeed, one per line, without the event, e.g. 'ci / docker'"
+        type: string
+        required: true
+    outputs:
+      proceed:
+        description: "'true' once all succeed, 'false' when a newer push has replaced this PR commit"
+        value: ${{ jobs.wait.outputs.proceed }}
+
+jobs:
+  wait:
+    name: wait
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      proceed: ${{ steps.wait.outputs.proceed }}
+    steps:
+      - id: wait
+        env:
+          TOKEN: ${{ github.token }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          SHA: ${{ github.sha }}
+          PR: ${{ github.event.pull_request.number }}
+          CONTEXTS: ${{ inputs.contexts }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          get() { curl -fsS --retry 3 --max-time 10 -H "Authorization: token $TOKEN" "$API/$1"; }
+          while true; do
+            if [ -n "$PR" ]; then
+              head=$(get "pulls/$PR" | jq -er .head.sha)
+              if [ "$head" != "$SHA" ]; then
+                echo "$SHA is no longer the head of #$PR"
+                echo "proceed=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            statuses=$(get "commits/$SHA/status")
+            pending=0
+            while read -r context; do
+              [ -n "$context" ] || continue
+              name="$context ($EVENT)"
+              state=$(jq -r --arg c "$name" '[.statuses[]? | select(.context == $c)][0].status // "missing"' <<< "$statuses")
+              case "$state" in
+                success) ;;
+                failure|error|warning) echo "::error::$name ended as $state"; exit 1 ;;
+                *) pending=1 ;;
+              esac
+            done <<< "$CONTEXTS"
+            if [ "$pending" = 0 ]; then
+              echo "proceed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 5
+          done
