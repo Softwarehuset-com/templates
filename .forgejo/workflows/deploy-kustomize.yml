@@ -11,6 +11,10 @@ on:
         description: "Path to kustomization directory"
         type: string
         default: "k8s/prod"
+      wait-for-new-pods:
+        description: "Finish only when the new pods serve; without it an old pod that is still up counts"
+        type: boolean
+        default: false
 
 jobs:
   deploy:
@@ -56,3 +60,7 @@ jobs:
           echo "[deploy-kustomize v6] template loaded"
           echo "Waiting for rollout in ${{ inputs.namespace }}..."
           kubectl wait --for=condition=Available deployment --all -n "${{ inputs.namespace }}" --timeout=300s
+
+          if [ "${{ inputs.wait-for-new-pods }}" = "true" ]; then
+            kubectl rollout status deployment -n "${{ inputs.namespace }}" --timeout=300s
+          fi

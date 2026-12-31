@@ -37,6 +37,13 @@ on:
           Playwright cuts a stable release with .NET 10 SDK.
         type: string
         default: "mcr.microsoft.com/playwright/dotnet:next-noble"
+      volumes:
+        description: "Named Docker volumes that outlive the run (one per line: name:/path)"
+        type: string
+        default: ""
+    # NOTE: Forgejo does not support 'secrets' in workflow_call. The caller may pass:
+    #   REGISTRY_USERNAME, REGISTRY_PASSWORD  to pull a private playwright-image from code.core.ci
+    #   E2E_ENV                               extra variables for the tests, one NAME=value per line
 
 jobs:
   e2e:
@@ -49,12 +56,21 @@ jobs:
           submodules: ${{ inputs.submodules }}
           token: ${{ secrets.TOKEN || github.token }}
 
+      - name: Login to registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          [ -z "$REGISTRY_PASSWORD" ] || echo "$REGISTRY_PASSWORD" | docker login code.core.ci -u "$REGISTRY_USERNAME" --password-stdin
+
       - name: Run E2E tests in Playwright image
         env:
           IMAGE: ${{ inputs.playwright-image }}
           PROJECT: ${{ inputs.project-path }}
           FILTER: ${{ inputs.test-filter }}
           RETRIES: ${{ inputs.retries }}
+          VOLUMES: ${{ inputs.volumes }}
+          E2E_ENV: ${{ secrets.E2E_ENV }}
           E2E_BACKEND_URL: ${{ inputs.backend-url }}
           E2E_FRONTEND_URL: ${{ inputs.frontend-url }}
         run: |
@@ -64,9 +80,13 @@ jobs:
           # the timeout of) the first test attempt.
           docker pull "$IMAGE"
 
-          # The Forgejo runner already executes inside a container and mounts
-          # /workspace from the host into the same path; binding $PWD here
-          # therefore resolves to the *host* path that the docker daemon needs.
+          args=()
+          while read -r volume; do
+            [ -z "$volume" ] || args+=(-v "$volume")
+          done <<< "$VOLUMES"
+
+          # The workspace is piped in: the Docker host is another container and
+          # cannot see this job's /workspace, so a bind mount would be empty.
           # Never --network host: Chromium aborts requests (ERR_NETWORK_CHANGED)
           #                   when other builds on the Docker host add or
           #                   remove containers or networks.
@@ -78,15 +98,19 @@ jobs:
           max=$((RETRIES + 1))
           while [ "$attempt" -le "$max" ]; do
             echo "::group::E2E attempt $attempt/$max — image=$IMAGE"
-            if docker run --rm \
+            if tar -cf - --exclude=./.git . | docker run -i --rm \
                   --ipc host \
-                  -v "$PWD:/work" -w /work \
+                  --env-file <(printf '%s\n' "$E2E_ENV") \
+                  "${args[@]}" \
+                  -e PROJECT \
+                  -e FILTER \
                   -e E2E_BACKEND_URL \
                   -e E2E_FRONTEND_URL \
+                  -e CI=true \
                   -e DOTNET_NOLOGO=1 \
                   -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
                   "$IMAGE" \
-                  dotnet test "$PROJECT" --filter "$FILTER" --verbosity normal; then
+                  bash -c 'mkdir -p /work && cd /work && tar -xf - && dotnet test "$PROJECT" --filter "$FILTER" --verbosity normal --logger "console;verbosity=detailed"'; then
               if [ "$attempt" -gt 1 ]; then
                 echo "::warning::E2E was flaky but passed on attempt $attempt"
               fi
